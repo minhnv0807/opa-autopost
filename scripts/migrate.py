@@ -17,6 +17,7 @@ What it does:
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 
 # Ensure backend/ is on sys.path
@@ -35,7 +36,7 @@ def main() -> None:
 
     # 1. Create tables we own
     Base.metadata.create_all(bind=engine)
-    print("✓ Tables ensured: post_jobs, facebook_pages")
+    print("[ok] Tables ensured: post_jobs, facebook_pages")
 
     # 2. Seed autopost-default brand if `brands` table exists
     inspector = inspect(engine)
@@ -46,19 +47,29 @@ def main() -> None:
                 {"bid": settings.autopost_brand_id},
             ).first()
             if existing:
-                print(f"✓ Brand '{settings.autopost_brand_id}' already exists")
+                print(f"[ok] Brand '{settings.autopost_brand_id}' already exists")
             else:
-                # Try minimal insert; fall back to a more complete one if NOT NULL fields exist.
-                cols = {c["name"] for c in inspector.get_columns("brands")}
+                # Build INSERT with values for every NOT NULL column lacking a default.
+                now = datetime.utcnow()
+                cols_info = inspector.get_columns("brands")
                 values: dict = {"id": settings.autopost_brand_id}
-                if "name" in cols:
-                    values["name"] = "Autopost Default"
-                if "team_id" in cols:
-                    values["team_id"] = "default"
-                if "tagline" in cols:
-                    values["tagline"] = ""
-                if "voice_description" in cols:
-                    values["voice_description"] = ""
+                for col in cols_info:
+                    name = col["name"]
+                    if name == "id" or col["nullable"] or col.get("default") is not None:
+                        continue
+                    type_str = str(col["type"]).upper()
+                    if name == "name":
+                        values[name] = "Autopost Default"
+                    elif name == "team_id":
+                        values[name] = "default"
+                    elif "DATETIME" in type_str or "TIMESTAMP" in type_str:
+                        values[name] = now
+                    elif "INT" in type_str:
+                        values[name] = 0
+                    elif "BOOL" in type_str:
+                        values[name] = False
+                    else:
+                        values[name] = ""
                 placeholders = ", ".join(f":{k}" for k in values)
                 col_list = ", ".join(values.keys())
                 conn.execute(
@@ -66,12 +77,12 @@ def main() -> None:
                     values,
                 )
                 print(
-                    f"✓ Seeded brand '{settings.autopost_brand_id}' "
+                    f"[ok] Seeded brand '{settings.autopost_brand_id}' "
                     f"(columns: {list(values.keys())})"
                 )
     else:
         print(
-            "ℹ `brands` table not found — running standalone. "
+            "[info] `brands` table not found - running standalone. "
             "FB Pages will use brand_id as a string label only."
         )
 
